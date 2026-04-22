@@ -1,0 +1,328 @@
+// ===== CONFIG =====
+const LETTER_SIZE = 35;
+const STEP = 40;
+const LINE_LIMIT = 700;
+const SWAP_DISTANCE = 30;
+const SNAP_DISTANCE = 40;
+
+
+// ===== STATE =====
+let letters = [];
+
+let dragging = null;
+let isDragging = false;
+
+let startMouse = { x: 0, y: 0 };
+let startLetterPos = { x: 0, y: 0 };
+
+let selecting = false;
+let selectStart = { x: 0, y: 0 };
+let selectionEl = null;
+
+let rafPending = false;
+let lastMouseEvent = null;
+
+
+// ===== PLATFORM =====
+const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+const modKeyName = isMac ? 'Cmd' : 'Ctrl';
+
+const textArea = document.getElementById('textArea');
+
+
+// ===== LETTER CLASS =====
+class Letter {
+    constructor(char, x, y) {
+        this.char = char;
+        this.x = x;
+        this.y = y;
+
+        this.selected = false;
+        this.el = this.createEl();
+
+        this.render();
+    }
+
+    createEl() {
+        const el = document.createElement('div');
+        el.className = 'letter';
+        el.textContent = this.char;
+
+        textArea.appendChild(el);
+
+        el.addEventListener('mousedown', (e) => this.onMouseDown(e));
+        el.addEventListener('click', (e) => this.onClick(e));
+
+        return el;
+    }
+
+    render() {
+        this.el.style.transform = `translate(${this.x}px, ${this.y}px)`;
+    }
+
+    setSelected(state) {
+        if (this.selected === state) return;
+        this.selected = state;
+        this.el.classList.toggle('selected', state);
+    }
+
+    onMouseDown(e) {
+        e.preventDefault();
+
+        const modPressed = isMac ? e.metaKey : e.ctrlKey;
+
+        if (modPressed) return;
+
+        startMouse.x = e.clientX;
+        startMouse.y = e.clientY;
+
+        startLetterPos.x = this.x;
+        startLetterPos.y = this.y;
+
+        if (!this.selected) {
+            letters.forEach(l => l.setSelected(false));
+            this.setSelected(true);
+        }
+
+        dragging = this;
+        isDragging = true;
+
+        this.el.classList.add('dragging');
+    }
+
+    onClick(e) {
+        const modPressed = isMac ? e.metaKey : e.ctrlKey;
+        if (modPressed) {
+            this.setSelected(!this.selected);
+        }
+    }
+
+    isInsideRect(x1, y1, x2, y2) {
+        const minX = Math.min(x1, x2);
+        const maxX = Math.max(x1, x2);
+        const minY = Math.min(y1, y2);
+        const maxY = Math.max(y1, y2);
+
+        const cx = this.x + LETTER_SIZE / 2;
+        const cy = this.y + LETTER_SIZE / 2;
+
+        return cx >= minX && cx <= maxX && cy >= minY && cy <= maxY;
+    }
+}
+
+
+// ===== TEXT =====
+function applyText() {
+    const input = document.getElementById('textInput');
+    const text = input.value;
+
+    if (!text.trim()) {
+        alert('Введіть текст!');
+        return;
+    }
+
+    clearLetters();
+
+    let x = 10;
+    let y = 10;
+
+    for (const ch of text) {
+        const l = new Letter(ch, x, y);
+        letters.push(l);
+
+        x += STEP;
+
+        if (x > LINE_LIMIT) {
+            x = 10;
+            y += STEP;
+        }
+    }
+}
+
+function clearLetters() {
+    letters.forEach(l => l.el.remove());
+    letters = [];
+}
+
+
+// ===== DRAG LOOP (RAF) =====
+document.addEventListener('mousemove', (e) => {
+    lastMouseEvent = e;
+
+    if (!rafPending) {
+        rafPending = true;
+        requestAnimationFrame(updateFrame);
+    }
+});
+
+function updateFrame() {
+    rafPending = false;
+
+    if (!lastMouseEvent) return;
+
+    const e = lastMouseEvent;
+
+    if (isDragging && dragging) {
+        const dx = e.clientX - startMouse.x;
+        const dy = e.clientY - startMouse.y;
+
+        letters.forEach(l => {
+            if (l.selected) {
+                l.x += dx;
+                l.y += dy;
+                l.render();
+            }
+        });
+
+        startMouse.x = e.clientX;
+        startMouse.y = e.clientY;
+    }
+
+    if (selecting) {
+        const rect = textArea.getBoundingClientRect();
+
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        updateSelection(x, y);
+    }
+}
+
+
+// ===== MOUSE UP =====
+document.addEventListener('mouseup', () => {
+    if (dragging) {
+        handleDrop(dragging);
+        dragging.el.classList.remove('dragging');
+    }
+
+    dragging = null;
+    isDragging = false;
+
+    if (selecting) {
+        selecting = false;
+        if (selectionEl) {
+            selectionEl.remove();
+            selectionEl = null;
+        }
+    }
+});
+
+
+// ===== SELECTION =====
+textArea.addEventListener('mousedown', (e) => {
+    const modPressed = isMac ? e.metaKey : e.ctrlKey;
+
+    if (e.target !== textArea || modPressed) return;
+
+    selecting = true;
+
+    const rect = textArea.getBoundingClientRect();
+
+    selectStart.x = e.clientX - rect.left;
+    selectStart.y = e.clientY - rect.top;
+
+    letters.forEach(l => l.setSelected(false));
+});
+
+function updateSelection(x, y) {
+    if (!selectionEl) {
+        selectionEl = document.createElement('div');
+        selectionEl.className = 'selection-box';
+        textArea.appendChild(selectionEl);
+    }
+
+    const minX = Math.min(selectStart.x, x);
+    const minY = Math.min(selectStart.y, y);
+    const w = Math.abs(x - selectStart.x);
+    const h = Math.abs(y - selectStart.y);
+
+    selectionEl.style.transform = `translate(${minX}px, ${minY}px)`;
+    selectionEl.style.width = w + 'px';
+    selectionEl.style.height = h + 'px';
+
+    letters.forEach(l => {
+        l.setSelected(l.isInsideRect(selectStart.x, selectStart.y, x, y));
+    });
+}
+
+
+// ===== DROP =====
+function handleDrop(dragged) {
+    const selected = letters.filter(l => l.selected);
+
+    if (selected.length === 1) {
+        let nearest = null;
+        let minDist = Infinity;
+
+        for (const l of letters) {
+            if (l === dragged) continue;
+
+            const dx = dragged.x - l.x;
+            const dy = dragged.y - l.y;
+            const dist = dx * dx + dy * dy; // без sqrt
+
+            if (dist < minDist) {
+                minDist = dist;
+                nearest = l;
+            }
+        }
+
+        if (nearest && Math.sqrt(minDist) < SNAP_DISTANCE) {
+            nearest.x = startLetterPos.x;
+            nearest.y = startLetterPos.y;
+            nearest.render();
+        }
+    } else {
+        checkSwaps();
+    }
+}
+
+
+// ===== SWAP =====
+function checkSwaps() {
+    const used = new Set();
+
+    for (let i = 0; i < letters.length; i++) {
+        if (!letters[i].selected || used.has(i)) continue;
+
+        for (let j = 0; j < letters.length; j++) {
+            if (i === j || used.has(j)) continue;
+
+            const dx = letters[i].x - letters[j].x;
+            const dy = letters[i].y - letters[j].y;
+            const dist = dx * dx + dy * dy;
+
+            if (dist < SWAP_DISTANCE * SWAP_DISTANCE) {
+                swap(i, j);
+                used.add(i);
+                used.add(j);
+                break;
+            }
+        }
+    }
+}
+
+function swap(i, j) {
+    const a = letters[i];
+    const b = letters[j];
+
+    [a.x, b.x] = [b.x, a.x];
+    [a.y, b.y] = [b.y, a.y];
+
+    a.render();
+    b.render();
+}
+
+
+// ===== UI =====
+document.getElementById('applyBtn').addEventListener('click', applyText);
+
+document.getElementById('textInput').addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') applyText();
+});
+
+window.addEventListener('load', () => {
+    document.getElementById('instructions').textContent =
+        `Для виділення: ${modKeyName} + клік`;
+});
